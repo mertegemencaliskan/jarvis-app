@@ -1,0 +1,81 @@
+"use strict";
+
+// The app around the three pages: menu, drawing helpers and requests.
+
+const $ = (id) => document.getElementById(id);
+const linkKey = location.hash.slice(1);
+const headers = /^[A-Za-z0-9_-]{43}$/.test(linkKey) ? { Authorization: "Bearer " + linkKey } : {};
+
+function element(tag, className, ...children) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  node.append(...children.filter((child) => child != null && child !== "" && child !== false));
+  return node;
+}
+function tinted(node, tint) {
+  if (tint) node.style.setProperty("--tint", "var(--" + tint + ")");
+  return node;
+}
+function icon(name, tint) {
+  const node = tinted(element("span", "icon"), tint);
+  node.style.setProperty("--icon", 'url("/icons/' + name.replaceAll(".", "_") + '.png")');
+  node.setAttribute("aria-hidden", "true");
+  return node;
+}
+/** Change only what differs, so bars glide, opened details stay open and nothing flickers. */
+function morph(old, fresh) {
+  if (old.nodeType !== fresh.nodeType || old.nodeName !== fresh.nodeName) { old.replaceWith(fresh); return; }
+  if (old.nodeType === Node.TEXT_NODE) { if (old.data !== fresh.data) old.data = fresh.data; return; }
+  if (old.className !== fresh.className) old.className = fresh.className;
+  if (old.title !== fresh.title) old.title = fresh.title;
+  if (old.style.cssText !== fresh.style.cssText) old.style.cssText = fresh.style.cssText;
+  for (const name of ["href", "src", "download"]) if (old.getAttribute(name) !== fresh.getAttribute(name)) { if (fresh.hasAttribute(name)) old.setAttribute(name, fresh.getAttribute(name)); else old.removeAttribute(name); }
+  const was = [...old.childNodes], now = [...fresh.childNodes];
+  now.forEach((child, index) => (was[index] ? morph(was[index], child) : old.append(child)));
+  was.slice(now.length).forEach((child) => child.remove());
+}
+function show(id, ...children) {
+  const fresh = $(id).cloneNode(false);
+  fresh.append(...children);
+  morph($(id), fresh);
+}
+
+/** Ask this Mac. A refusal arrives as one plain sentence. */
+async function ask(path, body, type = "application/json") {
+  const request = body === undefined ? { headers } : {
+    method: "POST", headers: { "Content-Type": type, "X-Jarvis-App": "1" }, body: body instanceof Blob ? body : JSON.stringify(body),
+  };
+  let response;
+  try { response = await fetch(path, { ...request, cache: "no-store" }); } catch { throw Error("Your Mac can't be reached."); }
+  const value = await response.json().catch(() => ({}));
+  if (!response.ok) throw Error(value.error ?? "That didn't work.");
+  return value;
+}
+const choice = (box, value) => { for (const b of $(box).children) b.setAttribute("aria-pressed", b.dataset.value === value); };
+
+const pages = {};
+let page = null;
+function open(name) {
+  if (!pages[name]) name = "chat";
+  if (page === name) return;
+  if (page) pages[page].close();
+  page = name;
+  for (const key in pages) $(key).hidden = key !== name;
+  choice("pages", name);
+  try { localStorage.setItem("page", name); } catch { /* private browsing */ }
+  pages[name].open();
+}
+
+addEventListener("DOMContentLoaded", () => {
+  for (const b of $("pages").children) b.onclick = () => open(b.dataset.value);
+  $("menu").addEventListener("click", (event) => { if (event.target.closest("a, button")) $("menu").open = false; });
+  document.addEventListener("click", (event) => { if (!$("menu").contains(event.target)) $("menu").open = false; });
+  document.addEventListener("visibilitychange", () => (document.hidden ? pages[page].close() : pages[page].open()));
+  // The keyboard of an iPhone covers the page instead of shrinking it.
+  const fit = () => document.documentElement.style.setProperty("--height", visualViewport.height + "px");
+  visualViewport?.addEventListener("resize", () => { fit(); scrollTo(0, 0); });
+  if (visualViewport) fit();
+  let start = null;
+  try { start = localStorage.getItem("page"); } catch { /* private browsing */ }
+  open(start ?? "chat");
+});
